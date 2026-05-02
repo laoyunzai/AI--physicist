@@ -37,7 +37,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    api.runs().then((items) => {
+    api.runHistory().then((items) => {
       const sorted = [...items].sort((a, b) => b.created_at.localeCompare(a.created_at));
       setRuns(sorted);
       if (!run && sorted.length > 0) {
@@ -89,7 +89,7 @@ export function App() {
         }).catch(() => undefined);
       }
       if (event.type === "artifact") {
-        api.runs().then((items) => {
+        api.runHistory().then((items) => {
           if (active) setRuns([...items].sort((a, b) => b.created_at.localeCompare(a.created_at)));
         }).catch(() => undefined);
       }
@@ -126,6 +126,48 @@ export function App() {
     setPreviewText("");
   }
 
+  async function refreshRunHistory() {
+    setAppError(null);
+    try {
+      const items = await api.runHistory();
+      setRuns([...items].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+    } catch (error) {
+      setAppError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function deleteRun(runId: string) {
+    setAppError(null);
+    try {
+      await api.deleteRun(runId);
+      setRuns((prev) => prev.filter((item) => item.id !== runId));
+      if (run?.id === runId) {
+        setRun(null);
+        setEvents([]);
+        setArtifacts([]);
+        setPreviewLabel(null);
+        setPreviewText("");
+      }
+    } catch (error) {
+      setAppError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function uploadSkill(file: File) {
+    setAppError(null);
+    try {
+      const uploaded = await api.uploadSkill(file);
+      const items = await api.skills();
+      setSkills(items);
+      setSelectedSkills((prev) => {
+        const defaults = items.filter((skill) => skill.default_enabled).map((skill) => skill.name);
+        return Array.from(new Set([...prev, ...defaults, uploaded.name]));
+      });
+    } catch (error) {
+      setAppError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   function deriveProvider(): string {
     if (baseUrl.trim()) return "custom";
     if (apiMode === "openai-compatible") return "openai";
@@ -157,7 +199,7 @@ export function App() {
       setArtifacts([]);
       setPreviewLabel(null);
       setPreviewText("");
-      api.runs().then((items) => {
+      api.runHistory().then((items) => {
         setRuns([...items].sort((a, b) => b.created_at.localeCompare(a.created_at)));
       }).catch(() => undefined);
     } catch (error) {
@@ -212,6 +254,9 @@ export function App() {
         pauseRun={() => run && api.pause(run.id).then(setRun)}
         resumeRun={() => run && api.resume(run.id).then(setRun)}
         cancelRun={() => run && api.cancel(run.id).then(setRun)}
+        refreshRunHistory={refreshRunHistory}
+        deleteRun={deleteRun}
+        uploadSkill={uploadSkill}
         appError={appError}
       />
       <ReasoningConsole

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -51,10 +52,40 @@ class RunManager:
         return record
 
     def get_run(self, run_id: str) -> RunRecord:
+        if run_id not in self.runs:
+            self._load_run_from_disk(run_id)
         return self.runs[run_id]
 
     def list_runs(self) -> list[RunRecord]:
         return list(self.runs.values())
+
+    def list_history(self) -> list[RunRecord]:
+        for run_json in sorted(self.runs_dir.glob("run_*/run.json")):
+            try:
+                self._load_run_from_file(run_json)
+            except Exception:
+                continue
+        return sorted(self.runs.values(), key=lambda run: run.created_at, reverse=True)
+
+    def list_events(self, run_id: str) -> list[RunEvent]:
+        record = self.get_run(run_id)
+        if run_id not in self.events:
+            self.events[run_id] = self._load_events(record)
+        return self.events[run_id]
+
+    def delete_run(self, run_id: str) -> None:
+        record = self.get_run(run_id)
+        if record.status in {"starting", "running", "pausing", "paused", "canceling"}:
+            raise RuntimeError("Cannot delete an active run")
+        run_dir = Path(record.artifact_dir)
+        self.runs.pop(run_id, None)
+        self.events.pop(run_id, None)
+        self.feedback.pop(run_id, None)
+        self.queues.pop(run_id, None)
+        if self.active_run_id == run_id:
+            self.active_run_id = None
+        if run_dir.exists():
+            shutil.rmtree(run_dir)
 
     def set_status(self, run_id: str, status: str, stage: str | None = None) -> None:
         record = self.runs[run_id].model_copy(update={"status": status, "current_stage": stage, "updated_at": utc_now()})
@@ -135,3 +166,27 @@ class RunManager:
         run_dir = Path(record.artifact_dir)
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "run.json").write_text(record.model_dump_json(indent=2), encoding="utf-8")
+
+    def _load_run_from_disk(self, run_id: str) -> RunRecord:
+        return self._load_run_from_file(self.runs_dir / run_id / "run.json")
+
+    def _load_run_from_file(self, path: Path) -> RunRecord:
+        record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
+        self.runs[record.id] = record
+        self.events.setdefault(record.id, self._load_events(record))
+        self.feedback.setdefault(record.id, [])
+        self.queues.setdefault(record.id, [])
+        return record
+
+    def _load_events(self, record: RunRecord) -> list[RunEvent]:
+        events_path = Path(record.artifact_dir) / "events.jsonl"
+        if not events_path.exists():
+            return []
+        events = []
+        for line in events_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                try:
+                    events.append(RunEvent.model_validate_json(line))
+                except Exception:
+                    continue
+        return events

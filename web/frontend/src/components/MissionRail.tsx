@@ -1,4 +1,4 @@
-import { Pause, Play, RotateCcw, Square } from "lucide-react";
+import { Pause, Play, RefreshCw, RotateCcw, Square, Trash2, Upload } from "lucide-react";
 import type { RunRecord, SkillSummary } from "../types";
 
 interface MissionRailProps {
@@ -30,6 +30,9 @@ interface MissionRailProps {
   pauseRun: () => void;
   resumeRun: () => void;
   cancelRun: () => void;
+  refreshRunHistory: () => void;
+  deleteRun: (runId: string) => void;
+  uploadSkill: (file: File) => void;
   appError: string | null;
 }
 
@@ -62,9 +65,13 @@ export function MissionRail({
   pauseRun,
   resumeRun,
   cancelRun,
+  refreshRunHistory,
+  deleteRun,
+  uploadSkill,
   appError,
 }: MissionRailProps) {
   const canStart = topic.trim().length > 0 && (executionMode === "local-smoke" || modelName.length > 0);
+  const terminalStatuses = new Set(["completed", "failed", "canceled"]);
 
   return (
     <section className="panel missionRail">
@@ -137,6 +144,19 @@ export function MissionRail({
       </label>
 
       <h2>Skills</h2>
+      <label className="uploadButton">
+        <Upload size={15} />
+        上传 Skill
+        <input
+          type="file"
+          accept=".md,text/markdown,text/plain"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) uploadSkill(file);
+            event.target.value = "";
+          }}
+        />
+      </label>
       <div className="skillList">
         {skills.map((skill) => (
           <label key={skill.name} className="skillRow">
@@ -176,19 +196,30 @@ export function MissionRail({
         </button>
       </div>
 
-      <h2>Recent runs</h2>
+      <div className="sectionHeader">
+        <h2>Recent runs</h2>
+        <button onClick={refreshRunHistory} title="刷新历史 runs">
+          <RefreshCw size={14} />
+        </button>
+      </div>
       <div className="runHistory">
         {runs.map((run) => (
-          <button
-            key={run.id}
-            className={`runHistoryItem ${currentRun?.id === run.id ? "active" : ""}`}
-            onClick={() => selectRun(run)}
-          >
-            <strong>{run.topic}</strong>
-            <small>
-              {run.status} · {run.model_provider} · {new Date(run.created_at).toLocaleString()}
-            </small>
-          </button>
+          <div key={run.id} className={`runHistoryItem ${currentRun?.id === run.id ? "active" : ""}`}>
+            <button className="runSelectButton" onClick={() => selectRun(run)}>
+              <strong>{run.topic}</strong>
+              <small>
+                {run.status} · {run.model_provider} · {new Date(run.created_at).toLocaleString()}
+              </small>
+            </button>
+            <button
+              className="iconButton danger"
+              onClick={() => deleteRun(run.id)}
+              disabled={!terminalStatuses.has(run.status)}
+              title={terminalStatuses.has(run.status) ? "删除 run" : "运行中的 run 不能删除"}
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
         ))}
       </div>
     </section>

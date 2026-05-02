@@ -1,7 +1,8 @@
 import asyncio
+import re
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 
 from ai_scientist.web_runner import discover_artifacts
@@ -9,7 +10,7 @@ from web.backend.runner_adapter import run_observable_pipeline
 from web.backend.models import FeedbackCreate, RunCreate, SessionKeys
 from web.backend.run_manager import RunManager
 from web.backend.session_keys import SessionKeyStore
-from ai_scientist.skills import SkillRegistry, skill_to_dict
+from ai_scientist.skills import SkillRegistry, _parse_frontmatter, skill_to_dict
 
 skill_registry = SkillRegistry(Path(__file__).parent.parent.parent / "skills")
 
@@ -61,9 +62,25 @@ def list_runs():
     return manager.list_runs()
 
 
+@app.get("/api/runs/history")
+def list_run_history():
+    return manager.list_history()
+
+
 @app.get("/api/runs/{run_id}")
 def get_run(run_id: str):
     return manager.get_run(run_id)
+
+
+@app.delete("/api/runs/{run_id}")
+def delete_run(run_id: str):
+    try:
+        manager.delete_run(run_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"Run not found: {run_id}") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"deleted": run_id}
 
 
 @app.post("/api/runs/{run_id}/feedback")
@@ -88,7 +105,7 @@ def cancel(run_id: str):
 
 @app.get("/api/runs/{run_id}/events")
 def events(run_id: str):
-    return manager.events.get(run_id, [])
+    return manager.list_events(run_id)
 
 
 @app.get("/api/runs/{run_id}/artifacts")
@@ -129,6 +146,26 @@ async def stream(websocket: WebSocket, run_id: str):
 @app.get("/api/skills")
 def list_skills():
     return [skill_to_dict(skill) for skill in skill_registry.list_skills()]
+
+
+@app.post("/api/skills/upload")
+async def upload_skill(file: UploadFile = File(...)):
+    raw = await file.read()
+    try:
+        text = raw.decode("utf-8")
+        meta, _body = _parse_frontmatter(text)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Uploaded skill must be a UTF-8 SKILL.md with valid frontmatter") from exc
+
+    name = str(meta.get("name", "")).strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,80}", name):
+        raise HTTPException(status_code=400, detail="Skill name must use lowercase letters, numbers, hyphens, or underscores")
+
+    skill_dir = skill_registry.root / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    path = skill_dir / "SKILL.md"
+    path.write_text(text, encoding="utf-8")
+    return skill_to_dict(skill_registry.get_skill(name), include_body=True)
 
 
 @app.get("/api/skills/{skill_name}")

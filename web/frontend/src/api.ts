@@ -15,8 +15,17 @@ export const api = {
   models: () => json<{ providers: Array<{ id: string; models: string[] }>; key_status: Record<string, boolean> }>("/api/models"),
   setSessionKeys: (keys: Record<string, string>) => json<{ key_status: Record<string, boolean> }>("/api/settings/session-keys", { method: "POST", body: JSON.stringify({ keys }) }),
   skills: () => json<SkillSummary[]>("/api/skills"),
+  uploadSkill: async (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("/api/skills/upload", { method: "POST", body: form });
+    if (!response.ok) throw new Error(await response.text());
+    return response.json() as Promise<SkillSummary>;
+  },
   runs: () => json<RunRecord[]>("/api/runs"),
+  runHistory: () => json<RunRecord[]>("/api/runs/history"),
   createRun: (payload: Record<string, unknown>) => json<RunRecord>("/api/runs", { method: "POST", body: JSON.stringify(payload) }),
+  deleteRun: (runId: string) => json<{ deleted: string }>(`/api/runs/${runId}`, { method: "DELETE" }),
   getRun: (runId: string) => json<RunRecord>(`/api/runs/${runId}`),
   events: (runId: string) => json<RunEvent[]>(`/api/runs/${runId}/events`),
   feedback: (runId: string, text: string, target_stage: string | null) => json(`/api/runs/${runId}/feedback`, { method: "POST", body: JSON.stringify({ text, target_stage }) }),

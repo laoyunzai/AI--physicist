@@ -105,7 +105,9 @@ Important paths:
 The frontend shows:
 
 - run configuration and recent runs
+- historical runs loaded from disk, with refresh and delete controls
 - skill selection
+- local `SKILL.md` upload
 - stage progress
 - stage-filtered event timeline
 - aggregated reasoning trace
