@@ -43,6 +43,48 @@ def test_artifacts_endpoint_lists_run_files():
     assert any(item["label"] == "run.json" for item in artifacts.json())
 
 
+def test_history_artifacts_resolve_from_run_json_directory():
+    run_dir = manager.runs_dir / "run_history_artifacts_test"
+    workspace = run_dir / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / "paper_draft.tex").write_text("history paper", encoding="utf-8")
+    (workspace / "research_plan.md").write_text("history plan", encoding="utf-8")
+    (run_dir / "run.json").write_text(
+        """
+{
+  "id": "run_history_artifacts_test",
+  "topic": "history artifacts",
+  "template": "universal",
+  "runner_mode": "linear",
+  "model_provider": "custom",
+  "model_name": "demo",
+  "status": "completed",
+  "created_at": "2026-05-02T00:00:00Z",
+  "updated_at": "2026-05-02T00:00:01Z",
+  "selected_skills": [],
+  "artifact_dir": "runs/run_history_artifacts_test",
+  "current_stage": "review",
+  "cancel_requested": false,
+  "pause_requested": false,
+  "execution_mode": "local-smoke",
+  "api_mode": "openai-compatible",
+  "provider_label": "Custom",
+  "base_url": null,
+  "task_type": "auto"
+}
+""",
+        encoding="utf-8",
+    )
+    manager.runs.pop("run_history_artifacts_test", None)
+
+    response = client.get("/api/runs/run_history_artifacts_test/artifacts")
+
+    assert response.status_code == 200
+    labels = [item["label"] for item in response.json()]
+    assert labels.index("paper_draft.tex") < labels.index("research_plan.md")
+    assert "research_plan.md" in labels
+
+
 def test_file_endpoint_serves_artifact_file():
     client.post("/api/settings/session-keys", json={"keys": {"openai": "sk-test"}})
     response = client.post("/api/runs", json={"topic": "file smoke", "model_provider": "openai", "model_name": "gpt-4o"})

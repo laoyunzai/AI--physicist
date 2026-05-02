@@ -284,8 +284,20 @@ def _write_review_note(context: ObservableRunContext, feedback: list[str]) -> No
 
 
 def discover_artifacts(run_dir: Path) -> list[dict]:
+    artifact_suffixes = {".pdf", ".tex", ".png", ".jpg", ".jpeg", ".json", ".txt", ".md", ".py"}
+    priority = {
+        "paper_draft.pdf": 0,
+        "paper_draft.tex": 1,
+        "review.txt": 2,
+        "verification.json": 3,
+        "verification_summary.json": 4,
+        "final_info.json": 5,
+        "research_plan.md": 6,
+        "novelty_note.md": 7,
+        "experiment.py": 8,
+    }
     artifacts = []
     for path in run_dir.rglob("*"):
-        if path.is_file() and path.suffix.lower() in {".pdf", ".tex", ".png", ".jpg", ".jpeg", ".json", ".txt"}:
+        if path.is_file() and path.suffix.lower() in artifact_suffixes:
             artifacts.append({"path": str(path), "label": path.name, "kind": path.suffix.lower().lstrip(".")})
-    return artifacts
+    return sorted(artifacts, key=lambda item: (priority.get(item["label"], 100), item["label"], item["path"]))

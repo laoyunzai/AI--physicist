@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, connectRunStream } from "./api";
 import type { ArtifactRecord, RunEvent, RunRecord, SkillSummary } from "./types";
 import { MissionRail } from "./components/MissionRail";
 import { ReasoningConsole } from "./components/ReasoningConsole";
 import { PaperDock } from "./components/PaperDock";
 import { mergeEventsById } from "./eventSelectors";
+import { pickPrimaryPreviewArtifact, sortArtifactsForDisplay } from "./artifactSelectors";
 
 const terminalStatuses = new Set(["completed", "failed", "canceled"]);
 
@@ -28,6 +29,7 @@ export function App() {
   const [previewLabel, setPreviewLabel] = useState<string | null>(null);
   const [previewText, setPreviewText] = useState("");
   const [appError, setAppError] = useState<string | null>(null);
+  const selectionToken = useRef(0);
 
   useEffect(() => {
     api.skills().then((items) => {
@@ -69,7 +71,7 @@ export function App() {
         if (!active) return;
         setRun(nextRun);
         setEvents((prev) => mergeEventsById(prev, nextEvents));
-        setArtifacts(nextArtifacts);
+        setArtifacts(sortArtifactsForDisplay(nextArtifacts));
         if (terminalStatuses.has(nextRun.status)) stopPolling();
       } catch {
         // The websocket path is primary; polling quietly retries when the backend is briefly busy.
@@ -85,7 +87,7 @@ export function App() {
       }).catch(() => undefined);
       if (event.type === "artifact" || event.type === "stage_completed") {
         api.artifacts(runId).then((nextArtifacts) => {
-          if (active) setArtifacts(nextArtifacts);
+          if (active) setArtifacts(sortArtifactsForDisplay(nextArtifacts));
         }).catch(() => undefined);
       }
       if (event.type === "artifact") {
@@ -114,16 +116,39 @@ export function App() {
   }, [run?.id]);
 
   async function selectRun(nextRun: RunRecord) {
+    const token = selectionToken.current + 1;
+    selectionToken.current = token;
     setAppError(null);
     setRun(nextRun);
-    const [nextEvents, nextArtifacts] = await Promise.all([
-      api.events(nextRun.id),
-      api.artifacts(nextRun.id),
-    ]);
-    setEvents(nextEvents);
-    setArtifacts(nextArtifacts);
-    setPreviewLabel(null);
-    setPreviewText("");
+    setEvents([]);
+    setArtifacts([]);
+    setPreviewLabel("正在加载输出");
+    setPreviewText("正在加载该 run 的输出文件...");
+    try {
+      const [nextEvents, nextArtifacts] = await Promise.all([
+        api.events(nextRun.id),
+        api.artifacts(nextRun.id),
+      ]);
+      if (selectionToken.current !== token) return;
+      const sortedArtifacts = sortArtifactsForDisplay(nextArtifacts);
+      setEvents(nextEvents);
+      setArtifacts(sortedArtifacts);
+      const primary = pickPrimaryPreviewArtifact(sortedArtifacts);
+      if (!primary) {
+        setPreviewLabel(null);
+        setPreviewText("");
+        return;
+      }
+      const text = await api.fileText(primary.path);
+      if (selectionToken.current !== token) return;
+      setPreviewLabel(primary.label);
+      setPreviewText(text);
+    } catch (error) {
+      if (selectionToken.current !== token) return;
+      setPreviewLabel(null);
+      setPreviewText("");
+      setAppError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function refreshRunHistory() {
@@ -142,6 +167,7 @@ export function App() {
       await api.deleteRun(runId);
       setRuns((prev) => prev.filter((item) => item.id !== runId));
       if (run?.id === runId) {
+        selectionToken.current += 1;
         setRun(null);
         setEvents([]);
         setArtifacts([]);
@@ -195,6 +221,7 @@ export function App() {
         task_type: taskType,
       });
       setRun(created);
+      selectionToken.current += 1;
       setEvents([]);
       setArtifacts([]);
       setPreviewLabel(null);
@@ -214,13 +241,19 @@ export function App() {
   }
 
   async function openPreview(artifact: ArtifactRecord) {
+    const token = selectionToken.current;
     if (["png", "jpg", "jpeg", "pdf"].includes(artifact.kind)) {
       window.open(`/api/files?path=${encodeURIComponent(artifact.path)}`, "_blank");
       return;
     }
-    const text = await api.fileText(artifact.path);
-    setPreviewLabel(artifact.label);
-    setPreviewText(text);
+    try {
+      const text = await api.fileText(artifact.path);
+      if (selectionToken.current !== token) return;
+      setPreviewLabel(artifact.label);
+      setPreviewText(text);
+    } catch (error) {
+      setAppError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (

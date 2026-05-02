@@ -172,6 +172,10 @@ class RunManager:
 
     def _load_run_from_file(self, path: Path) -> RunRecord:
         record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
+        artifact_dir = Path(record.artifact_dir)
+        if not artifact_dir.is_absolute():
+            artifact_dir = path.parent.resolve()
+            record = record.model_copy(update={"artifact_dir": str(artifact_dir)})
         self.runs[record.id] = record
         self.events.setdefault(record.id, self._load_events(record))
         self.feedback.setdefault(record.id, [])
