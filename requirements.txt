@@ -1,0 +1,23 @@
+# LLM APIs
+anthropic
+aider-chat
+backoff
+openai>=1.0.0
+google-generativeai
+# Viz
+matplotlib
+pypdf
+pymupdf4llm
+# Common Requirements
+torch
+numpy
+transformers
+datasets
+tiktoken
+wandb
+tqdm
+fastapi
+uvicorn
+websockets
+pydantic
+python-multipart

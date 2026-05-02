@@ -1,0 +1,233 @@
+import { useEffect, useState } from "react";
+import { api, connectRunStream } from "./api";
+import type { ArtifactRecord, RunEvent, RunRecord, SkillSummary } from "./types";
+import { MissionRail } from "./components/MissionRail";
+import { ReasoningConsole } from "./components/ReasoningConsole";
+import { PaperDock } from "./components/PaperDock";
+import { mergeEventsById } from "./eventSelectors";
+
+const terminalStatuses = new Set(["completed", "failed", "canceled"]);
+
+export function App() {
+  const [topic, setTopic] = useState("");
+  const [apiMode, setApiMode] = useState<"openai-compatible" | "anthropic" | "gemini">("openai-compatible");
+  const [providerLabel, setProviderLabel] = useState("Custom");
+  const [modelName, setModelName] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [runnerMode, setRunnerMode] = useState<"linear" | "staged-tree">("linear");
+  const [executionMode, setExecutionMode] = useState<"local-smoke" | "real-llm">("local-smoke");
+  const [taskType, setTaskType] = useState<"auto" | "symbolic" | "numerical" | "mixed" | "literature">("auto");
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [run, setRun] = useState<RunRecord | null>(null);
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [artifacts, setArtifacts] = useState<ArtifactRecord[]>([]);
+  const [feedback, setFeedback] = useState("");
+  const [previewLabel, setPreviewLabel] = useState<string | null>(null);
+  const [previewText, setPreviewText] = useState("");
+  const [appError, setAppError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.skills().then((items) => {
+      setSkills(items);
+      setSelectedSkills(items.filter((skill) => skill.default_enabled).map((skill) => skill.name));
+    }).catch(() => setSkills([]));
+  }, []);
+
+  useEffect(() => {
+    api.runs().then((items) => {
+      const sorted = [...items].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      setRuns(sorted);
+      if (!run && sorted.length > 0) {
+        selectRun(sorted[0]);
+      }
+    }).catch(() => setRuns([]));
+  }, []);
+
+  useEffect(() => {
+    if (!run) return;
+    let active = true;
+    const runId = run.id;
+    let poller: number | undefined;
+
+    function stopPolling() {
+      if (poller !== undefined) {
+        window.clearInterval(poller);
+        poller = undefined;
+      }
+    }
+
+    async function refreshRunSnapshot() {
+      try {
+        const [nextRun, nextEvents, nextArtifacts] = await Promise.all([
+          api.getRun(runId),
+          api.events(runId),
+          api.artifacts(runId),
+        ]);
+        if (!active) return;
+        setRun(nextRun);
+        setEvents((prev) => mergeEventsById(prev, nextEvents));
+        setArtifacts(nextArtifacts);
+        if (terminalStatuses.has(nextRun.status)) stopPolling();
+      } catch {
+        // The websocket path is primary; polling quietly retries when the backend is briefly busy.
+      }
+    }
+
+    const socket = connectRunStream(runId, (event) => {
+      setEvents((prev) => mergeEventsById(prev, [event]));
+      api.getRun(runId).then((nextRun) => {
+        if (!active) return;
+        setRun(nextRun);
+        if (terminalStatuses.has(nextRun.status)) stopPolling();
+      }).catch(() => undefined);
+      if (event.type === "artifact" || event.type === "stage_completed") {
+        api.artifacts(runId).then((nextArtifacts) => {
+          if (active) setArtifacts(nextArtifacts);
+        }).catch(() => undefined);
+      }
+      if (event.type === "artifact") {
+        api.runs().then((items) => {
+          if (active) setRuns([...items].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+        }).catch(() => undefined);
+      }
+    });
+    socket.onerror = () => {
+      refreshRunSnapshot();
+    };
+    socket.onclose = () => {
+      refreshRunSnapshot();
+    };
+
+    refreshRunSnapshot();
+    if (!terminalStatuses.has(run.status)) {
+      poller = window.setInterval(refreshRunSnapshot, 1500);
+    }
+
+    return () => {
+      active = false;
+      stopPolling();
+      socket.close();
+    };
+  }, [run?.id]);
+
+  async function selectRun(nextRun: RunRecord) {
+    setAppError(null);
+    setRun(nextRun);
+    const [nextEvents, nextArtifacts] = await Promise.all([
+      api.events(nextRun.id),
+      api.artifacts(nextRun.id),
+    ]);
+    setEvents(nextEvents);
+    setArtifacts(nextArtifacts);
+    setPreviewLabel(null);
+    setPreviewText("");
+  }
+
+  function deriveProvider(): string {
+    if (baseUrl.trim()) return "custom";
+    if (apiMode === "openai-compatible") return "openai";
+    return apiMode;
+  }
+
+  async function startRun() {
+    setAppError(null);
+    try {
+      const provider = deriveProvider();
+      if (apiKey.trim()) {
+        await api.setSessionKeys({ [provider]: apiKey.trim() });
+      }
+      const created = await api.createRun({
+        topic,
+        template: "universal",
+        runner_mode: runnerMode,
+        model_provider: provider,
+        provider_label: providerLabel,
+        api_mode: apiMode,
+        base_url: baseUrl || null,
+        model_name: modelName || "local-smoke",
+        selected_skills: selectedSkills,
+        execution_mode: executionMode,
+        task_type: taskType,
+      });
+      setRun(created);
+      setEvents([]);
+      setArtifacts([]);
+      setPreviewLabel(null);
+      setPreviewText("");
+      api.runs().then((items) => {
+        setRuns([...items].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+      }).catch(() => undefined);
+    } catch (error) {
+      setAppError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function submitFeedback() {
+    if (!run || !feedback.trim()) return;
+    await api.feedback(run.id, feedback.trim(), null);
+    setFeedback("");
+  }
+
+  async function openPreview(artifact: ArtifactRecord) {
+    if (["png", "jpg", "jpeg", "pdf"].includes(artifact.kind)) {
+      window.open(`/api/files?path=${encodeURIComponent(artifact.path)}`, "_blank");
+      return;
+    }
+    const text = await api.fileText(artifact.path);
+    setPreviewLabel(artifact.label);
+    setPreviewText(text);
+  }
+
+  return (
+    <main className="workbenchShell">
+      <MissionRail
+        topic={topic}
+        setTopic={setTopic}
+        apiMode={apiMode}
+        setApiMode={setApiMode}
+        providerLabel={providerLabel}
+        setProviderLabel={setProviderLabel}
+        modelName={modelName}
+        setModelName={setModelName}
+        baseUrl={baseUrl}
+        setBaseUrl={setBaseUrl}
+        apiKey={apiKey}
+        setApiKey={setApiKey}
+        executionMode={executionMode}
+        setExecutionMode={setExecutionMode}
+        taskType={taskType}
+        setTaskType={setTaskType}
+        runnerMode={runnerMode}
+        setRunnerMode={setRunnerMode}
+        skills={skills}
+        selectedSkills={selectedSkills}
+        setSelectedSkills={setSelectedSkills}
+        runs={runs}
+        currentRun={run}
+        selectRun={selectRun}
+        startRun={startRun}
+        pauseRun={() => run && api.pause(run.id).then(setRun)}
+        resumeRun={() => run && api.resume(run.id).then(setRun)}
+        cancelRun={() => run && api.cancel(run.id).then(setRun)}
+        appError={appError}
+      />
+      <ReasoningConsole
+        run={run}
+        events={events}
+        feedback={feedback}
+        setFeedback={setFeedback}
+        submitFeedback={submitFeedback}
+      />
+      <PaperDock
+        run={run}
+        artifacts={artifacts}
+        previewLabel={previewLabel}
+        previewText={previewText}
+        openPreview={openPreview}
+      />
+    </main>
+  );
+}

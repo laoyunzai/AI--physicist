@@ -1,0 +1,18 @@
+[
+  {
+    "Name": "boundary_gap_scaling",
+    "Title": "Boundary Sensitivity of Finite-Size Gap Scaling in the Transverse-Field Ising Chain",
+    "Experiment": "Compare open and periodic boundary conditions for small transverse-field Ising chains. Modify the sweep to compute ground-state energy density, first excitation gap, and finite-size drift across N=4,6,8,10 for g near the critical region. Verify Hermiticity, Z2 parity conservation, and agreement with exactly solvable limits at g=0 and large g. Plot gap versus g and finite-size drift to identify which boundary condition gives cleaner finite-size scaling.",
+    "Interestingness": 7,
+    "Feasibility": 8,
+    "Novelty": 4
+  },
+  {
+    "Name": "longitudinal_field_breaking",
+    "Title": "Diagnosing Explicit Symmetry Breaking in Small Ising Chains Through Spectral and Magnetization Probes",
+    "Experiment": "Add a weak longitudinal field term and compare it to the Z2-symmetric baseline. Measure the commutator with the parity operator, gap opening, and magnetization response across field strengths. Verify that the parity conservation check passes at zero longitudinal field and fails in a controlled way when the symmetry-breaking term is enabled.",
+    "Interestingness": 7,
+    "Feasibility": 8,
+    "Novelty": 4
+  }
+]
